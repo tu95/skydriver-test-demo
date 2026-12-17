@@ -4,10 +4,21 @@ cd "$(dirname "$0")"
 
 APP="SkyDriverTestDemo.app"
 mkdir -p "$APP/Contents/MacOS"
-cp Info.plist "$APP/Contents/Info.plist"
+cp resources/Info.plist "$APP/Contents/Info.plist"
 
-echo "[1/3] Compiling SkyDriverTestDemo..."
-swiftc -O -framework Cocoa -framework CoreGraphics SkyDriverTestDemo.swift -o SkyDriverTestDemo
+echo "[1/3] Compiling SkyDriverTestDemo (modular Swift)..."
+swiftc -O \
+  -warnings-as-errors \
+  -framework Cocoa \
+  -framework CoreGraphics \
+  src/ProcessResolver.swift \
+  src/EventModels.swift \
+  src/EventLogWriter.swift \
+  src/ClickTargetView.swift \
+  src/MainWindowController.swift \
+  src/main.swift \
+  -o SkyDriverTestDemo
+
 cp SkyDriverTestDemo "$APP/Contents/MacOS/SkyDriverTestDemo"
 chmod +x "$APP/Contents/MacOS/SkyDriverTestDemo"
 

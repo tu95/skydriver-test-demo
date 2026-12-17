@@ -1,5 +1,6 @@
 SkyDriverTestDemo.app/
 SkyDriverTestDemo
+test_classifier
 *.png
 *.log
 .DS_Store

@@ -1,53 +1,83 @@
 # SkyDriver Test Demo
 
-**SkyDriver 配套测试靶子应用**（Apple Silicon / macOS 13+）。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-这是一个独立的原生 macOS 测试窗口，用于验证 [SkyDriver](https://github.com/tu95/skydriver) 的两项能力：
+**Companion macOS verification target for [SkyPro](https://github.com/tu95/skydriver)** (Apple Silicon / macOS 13+).
 
-- **窗口镜像**：默认把窗口 `sharingType` 设为 `.none`，模拟被保护窗口（系统截屏拿不到像素）；可一键切换 `sharingType` 并用内置截图验证 SkyDriver 镜像后能否截到真实内容。
-- **输入事件来源检测**：监听窗口收到的鼠标 / 键盘 / 滚轮 / SystemDefined 事件，读取 `f41`（来源 PID）、`f87`（设备 ID）、`f42`（userData）、`f45`（stateID）等字段，按通用规则判定事件来源并同步写入日志，供 SkyDriver 端到端测试套件校验。
+A standalone native AppKit test window designed to inspect and validate two macOS system boundaries:
 
-应用对所有调用方一视同仁，不针对任何特定应用。
+1. **Window Capture Protection (`NSWindow.sharingType`)** — Launches with `sharingType = .none` by default so standard screen-capture APIs omit the window, allowing one-click toggling (`none` ↔ `readOnly`) and a built-in screenshot verification tool to compare native vs. SkyPro-mirrored output.
+2. **Input-Event Provenance Inspection (`CGEvent`)** — Monitors every mouse, keyboard, drag, scroll, and `SystemDefined` event delivered to the window, inspects `f41` (`eventSourceUnixProcessID`), `f87` (IOHID sender/device ID), `f42` (`eventSourceUserData`), and `f45` (`eventSourceStateID`), classifies each event neutrally, and writes structured logs consumed by SkyPro's automated E2E suite.
 
-## 界面与功能
+---
 
-- 顶部显示当前 `sharingType` 状态（none / readOnly / readWrite），可点击按钮切换。
-- 三个可点击测试按钮、一个点击靶区、一个文本输入框（支持点击聚焦、打字、Cmd+V 粘贴、回车或点发送）。
-- 实时事件日志与判定横幅：每条事件记录来源 PID、设备 ID、状态、userData 和判定结果。
-- 内置截图按钮：临时切到 `readOnly` 并调用系统截图，用于对比镜像前后效果。
+## Architecture
 
-## 判定规则（通用）
+```text
+├── src/
+│   ├── main.swift                  # App entry point
+│   ├── ProcessResolver.swift       # libproc / NSRunningApplication PID resolver
+│   ├── EventModels.swift           # Typed CGEvent fields, EventVerdict & pure EventClassifier
+│   ├── EventLogWriter.swift        # POSIX O_APPEND / in-place O_TRUNC log writer
+│   ├── ClickTargetView.swift       # Interactive hit-coordinate pad with color-coded markers
+│   └── MainWindowController.swift  # AppKit window, event monitor, controls & screenshot preview
+├── resources/
+│   └── Info.plist
+├── tests/
+│   └── test_classifier.swift       # Unit tests for EventClassifier, ProcessResolver & EventLogWriter
+├── build.sh
+└── Makefile
+```
 
-| 条件 | 判定 |
-|---|---|
-| `f41 == 0 && f87 != 0 && f42 == 0` | 硬件事件 / 放行 |
-| `f41 > 0` | 合成事件（来源进程 PID 非 0） |
-| `f41 == 0 && f87 == 0`（点击 / 按键） | 异常：缺少硬件设备 ID |
-| `f41 == 0 && f87 != 0 && f42 != 0` | 带 userData 标记 |
+---
 
-事件日志默认写入 `/tmp/skydriver_testdemo_events.log`。
+## Classification Rules
 
-## 构建与运行
+| Condition | Verdict | Meaning |
+|---|---|---|
+| `f41 == 0 && f87 != 0 && f42 == 0` | `✅硬件/放行` | Hardware / kernel-originated HID event |
+| `f41 != 0` | `🚨合成/告警` | Synthetic event posted by a user-space process (includes corrupted negative PIDs) |
+| `f41 == 0 && f87 == 0` (click/key) | `⚠️异常/无f87` | Primary input missing a hardware HID device ID |
+| `f41 == 0 && f87 != 0 && f42 != 0` | `⚠️带f42标记` | Carries a non-zero `eventSourceUserData` tag (formatted in hex) |
+| Control triggered with no preceding `CGEvent` | `⚡无事件/AX` | Triggered out-of-band (e.g. Accessibility `AXPress` / `AXSetValue`) |
+
+---
+
+## Build, Test & Run
 
 ```bash
-./build.sh            # 构建 SkyDriverTestDemo.app（ad-hoc 签名）
-./build.sh --install  # 构建并安装到 /Applications
+# Run unit tests (classifier + POSIX log writer)
+make test
+
+# Build SkyDriverTestDemo.app (ad-hoc signed)
+./build.sh
+
+# Build & install into /Applications
+./build.sh --install
 open /Applications/SkyDriverTestDemo.app
 ```
 
-如需指定本机签名证书：`CODESIGN_ID="<identity>" ./build.sh`。
+Sign with a local identity if desired:
 
-## 与 SkyDriver 联调
+```bash
+CODESIGN_ID="Developer ID Application: ..." ./build.sh
+```
 
-1. 启动 `SkyDriverTestDemo.app`。
-2. 启动 SkyDriver 并授予辅助功能与屏幕录制权限。
-3. 在 SkyDriver 仓库运行：
+---
+
+## End-to-End Verification with SkyPro
+
+1. Launch `SkyDriverTestDemo.app`.
+2. Launch [SkyPro](https://github.com/tu95/skydriver) and verify all 3 prerequisites pass (Screen Recording, Accessibility, Kernel Virtual HID).
+3. From the SkyPro repository, run:
 
 ```bash
 python3 tests/run_e2e_suite.py
 ```
 
-测试套件默认查找进程 `SkyDriverTestDemo` 与日志 `/tmp/skydriver_testdemo_events.log`，会自动激活本应用窗口并执行 32 项双模式端到端用例。
+By default, event logs are written to `/tmp/skydriver_testdemo_events.log` (overridable via `SKYPRO_E2E_TARGET_LOG` or `SKYDRIVER_E2E_TARGET_LOG`).
+
+---
 
 ## License
 
